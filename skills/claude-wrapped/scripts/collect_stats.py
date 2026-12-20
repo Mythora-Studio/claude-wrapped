@@ -150,9 +150,11 @@ TOPICS = {
 TOPIC_RE = {k: re.compile(v, re.I) for k, v in TOPICS.items()}
 POLITE_RE = re.compile(r"\b(please|pls|thanks|thank you|thx|danke|bitte|"
                        r"merci|gracias|grazie|cheers)\b", re.I)
+# Wrapper tags whose content is not the user's own words. The tag name is captured on its
+# own so the closing tag matches even when the opening tag carries attributes.
 SYSTEM_TAG_RE = re.compile(
-    r"<(system-reminder|command-[a-z]+|local-command-[a-z]+|"
-    r"user-prompt-submit-hook|pasted_content[^>]*)>.*?</\1[^>]*>", re.S)
+    r"<(system-reminder|command-[a-z]+|local-command-[a-z]+|user-prompt-submit-hook|"
+    r"pasted_content)(?:\s[^>]*)?>.*?</\1\s*>", re.S)
 
 # --------------------------------------------------------------------------
 
@@ -230,6 +232,16 @@ class Acc:
         self.sources = set()
         self.time_days = {}         # date -> (seconds, unfocused_seconds) from Reflect
         self.artifacts = collections.Counter()   # artifact category -> count (no titles)
+        self.malformed = 0          # records that could not be parsed (count only, never content)
+        self.owners = set()         # account ids seen in exports (kept in memory, never written)
+        self.allow_multiple_accounts = False
+
+    def _safe(self, fn, *args):
+        """Run one record's parser; a malformed record is counted, never echoed."""
+        try:
+            fn(*args)
+        except Exception:
+            self.malformed += 1
 
     def in_year(self, t):
         return t is not None and t.year == self.year
@@ -348,11 +360,17 @@ class Acc:
                 continue
             with fh:
                 for line in fh:
+                    if not line.strip():
+                        continue
                     try:
                         d = json.loads(line)
                     except Exception:
+                        self.malformed += 1
                         continue
-                    self._cc_record(d)
+                    if isinstance(d, dict):
+                        self._safe(self._cc_record, d)
+                    else:
+                        self.malformed += 1
         return len(files)
 
     def _cc_record(self, d):
@@ -420,41 +438,57 @@ class Acc:
         ex = load_export(path)
         if ex is None:
             return 0
+        self.malformed += ex["malformed"]
+        owners = self.owners | ex["owners"]
+        if len(owners) > 1 and not self.allow_multiple_accounts:
+            print(f"Found exports from {len(owners)} accounts. Point --export at one export, "
+                  f"or pass --allow-multiple-accounts.", file=sys.stderr)
+            sys.exit(2)
+        self.owners = owners
         for recs in ex["cloud"]:
             self.read_cloud(recs)
         for rows in ex["time"]:
             self.read_time(rows)
         for chat in ex["design"]:
-            self.read_design(chat, ex["owners"])
-        self.read_artifacts(ex["artifacts"], ex["owners"])
+            self._safe(self.read_design, chat, owners)
+        self.read_artifacts(ex["artifacts"], owners)
         convs = ex["conversations"]
-        if convs:
-            self.sources.add("Claude.ai")
         self.projects += ex["projects"]
+        n = 0
         for c in convs:
+            if not isinstance(c, dict):
+                self.malformed += 1
+                continue
+            acct = (c.get("account") or {}).get("uuid") if isinstance(c.get("account"), dict) else None
+            if owners and acct and str(acct) not in owners:
+                continue  # not this account's conversation
+            n += 1
+            self.sources.add("Claude.ai")
             sid = "ai:" + str(c.get("uuid", id(c)))
             for m in c.get("chat_messages") or []:
-                t = parse_ts(m.get("created_at"))
-                if not self.in_year(t):
-                    continue
-                sender = m.get("sender")
-                content = m.get("content") or []
-                if sender == "human":
-                    text = m.get("text") or "\n".join(
-                        b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-                    self.add_prompt(t, text, sid, "Claude.ai")
-                    self.sessions[sid][2] = "chat"
-                    self.attachments += len(m.get("attachments") or []) + len(m.get("files") or [])
-                else:
-                    self.touch(sid, t, "chat")
-                    text = m.get("text") or "\n".join(
-                        b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-                    # export has no token counts: estimate (≈ 0.75 words / token)
-                    self.tokens["output_est"] += int(words(text) / 0.75)
-                    for b in content:
-                        if isinstance(b, dict) and b.get("type") == "tool_use":
-                            self.add_tool(str(b.get("name", "")), b.get("input"))
-        return len(convs)
+                self._safe(self._chat_message, sid, m)
+        return n
+
+    def _chat_message(self, sid, m):
+        t = parse_ts(m.get("created_at"))
+        if not self.in_year(t):
+            return
+        sender = m.get("sender")
+        content = m.get("content") or []
+        text = m.get("text") or "\n".join(
+            b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        if sender == "human":
+            self.add_prompt(t, text, sid, "Claude.ai")
+            if sid in self.sessions:
+                self.sessions[sid][2] = "chat"
+            self.attachments += len(m.get("attachments") or []) + len(m.get("files") or [])
+            return
+        self.touch(sid, t, "chat")
+        # export has no token counts: estimate (about 0.75 words per token)
+        self.tokens["output_est"] += int(words(text) / 0.75)
+        for b in content:
+            if isinstance(b, dict) and b.get("type") == "tool_use":
+                self.add_tool(str(b.get("name", "")), b.get("input"))
 
     # ---- Claude Code on the web (claude_code_cloud/session_transcripts.json) --
     def read_cloud(self, recs):
@@ -463,52 +497,56 @@ class Acc:
         self.sources.add("Claude Code")
         for r in recs:
             if not isinstance(r, dict):
+                self.malformed += 1
                 continue
-            t = parse_ts(r.get("created_at"))
-            if not self.in_year(t):
-                continue
-            sid = "cloud:" + str(r.get("session_id", ""))
-            blocks = [b for b in (r.get("content") or []) if isinstance(b, dict)]
-            if r.get("role") == "user":
-                # tool results, subagent turns and continuation chunks are not prompts
-                if r.get("parent_tool_use_id") or any(b.get("type") == "tool_result" for b in blocks):
-                    self.touch(sid, t, "code")
-                    continue
-                text = "\n".join(b.get("text") or "" for b in blocks
-                                 if b.get("type") == "text" and not b.get("continues_previous_block"))
-                m = re.search(r"<command-name>\s*(/[\w:-]+)", text)
-                if m:
-                    if m.group(1) in BUILTIN_COMMANDS:
-                        self.commands[m.group(1)] += 1
-                    else:
-                        self.custom_commands += 1
-                    self.touch(sid, t, "code")
-                    continue
-                self.add_prompt(t, text, sid, "Cloud")
-                if sid in self.sessions:
-                    self.sessions[sid][2] = "code"
+            self._safe(self._cloud_record, r)
+
+    def _cloud_record(self, r):
+        t = parse_ts(r.get("created_at"))
+        if not self.in_year(t):
+            return
+        sid = "cloud:" + str(r.get("session_id", ""))
+        blocks = [b for b in (r.get("content") or []) if isinstance(b, dict)]
+        if r.get("role") == "user":
+            # tool results, subagent turns and continuation chunks are not prompts
+            if r.get("parent_tool_use_id") or any(b.get("type") == "tool_result" for b in blocks):
+                self.touch(sid, t, "code")
+                return
+            text = "\n".join(b.get("text") or "" for b in blocks
+                             if b.get("type") == "text" and not b.get("continues_previous_block"))
+            m = re.search(r"<command-name>\s*(/[\w:-]+)", text)
+            if m:
+                if m.group(1) in BUILTIN_COMMANDS:
+                    self.commands[m.group(1)] += 1
                 else:
-                    self.touch(sid, t, "code")
+                    self.custom_commands += 1
+                self.touch(sid, t, "code")
+                return
+            self.add_prompt(t, text, sid, "Cloud")
+            if sid in self.sessions:
+                self.sessions[sid][2] = "code"
+            else:
+                self.touch(sid, t, "code")
+            return
+        self.touch(sid, t, "code")
+        for b in blocks:
+            if b.get("type") != "tool_use" or b.get("continues_previous_block"):
                 continue
-            self.touch(sid, t, "code")
-            for b in blocks:
-                if b.get("type") != "tool_use" or b.get("continues_previous_block"):
+            tid = b.get("tool_use_id")
+            if tid:
+                if tid in self.seen_tool:
                     continue
-                tid = b.get("tool_use_id")
-                if tid:
-                    if tid in self.seen_tool:
-                        continue
-                    self.seen_tool.add(tid)
-                inp = b.get("input")
-                if isinstance(inp, str):
-                    try:
-                        inp = json.loads(inp)
-                    except Exception:
-                        inp = {}
-                self.add_tool(str(b.get("name") or ""), inp)
-            for b in blocks:
-                if b.get("type") == "text":
-                    self.tokens["output_est"] += int(words(b.get("text") or "") / 0.75)
+                self.seen_tool.add(tid)
+            inp = b.get("input")
+            if isinstance(inp, str):
+                try:
+                    inp = json.loads(inp)
+                except Exception:
+                    inp = {}
+            self.add_tool(str(b.get("name") or ""), inp)
+        for b in blocks:
+            if b.get("type") == "text":
+                self.tokens["output_est"] += int(words(b.get("text") or "") / 0.75)
 
     # ---- Claude Design (design_chats/<chat>.json) ---------------------------
     def read_design(self, chat, owners):
@@ -516,62 +554,71 @@ class Acc:
         found = False
         for m in chat.get("messages") or []:
             if not isinstance(m, dict):
+                self.malformed += 1
                 continue
-            c = m.get("content") if isinstance(m.get("content"), dict) else {}
-            t = parse_ts(c.get("timestamp") or m.get("created_at"))
-            if not self.in_year(t):
-                continue
-            found = True
-            if m.get("role") == "user":
-                author = c.get("authorAccountUuid")
-                if author and owners and str(author) not in owners:
-                    continue  # a collaborator's message in a shared project
-                self.add_prompt(t, str(c.get("content") or ""), sid, "Claude Design")
-                if sid in self.sessions:
-                    self.sessions[sid][2] = "design"
-                continue
-            self.touch(sid, t, "design")
-            self.tokens["output_est"] += int(words(str(c.get("content") or "")) / 0.75)
-            for b in c.get("contentBlocks") or []:
-                tc = b.get("toolCall") if isinstance(b, dict) else None
-                if not isinstance(tc, dict):
-                    continue
-                name = str(tc.get("name") or "")
-                if name in ("done",):
-                    continue
-                if name in DESIGN_PREVIEW_TOOLS:
-                    self.tools["Design previews"] += 1
-                    continue
-                self.add_tool(DESIGN_TOOL_ALIASES.get(name, name), tc.get("input"))
+            try:
+                found |= self._design_message(sid, m, owners)
+            except Exception:
+                self.malformed += 1
         if found:
             self.sources.add("Claude Design")
             if sid in self.sessions:
                 self.sessions[sid][2] = "design"
 
+    def _design_message(self, sid, m, owners):
+        """Returns True when the message falls in the year."""
+        c = m.get("content") if isinstance(m.get("content"), dict) else {}
+        t = parse_ts(c.get("timestamp") or m.get("created_at"))
+        if not self.in_year(t):
+            return False
+        if m.get("role") == "user":
+            author = c.get("authorAccountUuid")
+            if author and owners and str(author) not in owners:
+                return True  # a collaborator's message in a shared project
+            self.add_prompt(t, str(c.get("content") or ""), sid, "Claude Design")
+            if sid in self.sessions:
+                self.sessions[sid][2] = "design"
+            return True
+        self.touch(sid, t, "design")
+        self.tokens["output_est"] += int(words(str(c.get("content") or "")) / 0.75)
+        for b in c.get("contentBlocks") or []:
+            tc = b.get("toolCall") if isinstance(b, dict) else None
+            if not isinstance(tc, dict):
+                continue
+            name = str(tc.get("name") or "")
+            if name in ("done",):
+                continue
+            if name in DESIGN_PREVIEW_TOOLS:
+                self.tools["Design previews"] += 1
+                continue
+            self.add_tool(DESIGN_TOOL_ALIASES.get(name, name), tc.get("input"))
+        return True
+
     # ---- artifacts (artifact_data/.../artifacts.json): counted by category only ----
     def read_artifacts(self, rows, owners):
         for r in rows:
-            t = parse_ts(r.get("created_at"))
-            if not self.in_year(t):
-                continue
-            if owners and r.get("owner_account") and str(r["owner_account"]) not in owners:
-                continue
-            self.artifacts[ARTIFACT_KIND.get(str(r.get("type") or ""), "Other")] += 1
+            self._safe(self._artifact, r, owners)
+
+    def _artifact(self, r, owners):
+        t = parse_ts(r.get("created_at"))
+        if not self.in_year(t):
+            return
+        if owners and r.get("owner_account") and str(r["owner_account"]) not in owners:
+            return
+        self.artifacts[ARTIFACT_KIND.get(str(r.get("type") or ""), "Other")] += 1
 
     # ---- Reflect "time spent" (reflections/<account>/time_spent.json) ------
     def read_time(self, rows):
         for x in rows or []:
-            if not isinstance(x, dict):
-                continue
-            try:
-                d = dt.date.fromisoformat(str(x.get("date", ""))[:10])
-            except ValueError:
-                continue
-            if d.year != self.year:
-                continue
-            sec = int(x.get("seconds") or 0)
-            unf = int(x.get("unfocused_seconds") or 0)
-            self.time_days[d] = max(self.time_days.get(d, (0, 0)), (sec, unf))
+            self._safe(self._time_row, x)
+
+    def _time_row(self, x):
+        d = dt.date.fromisoformat(str(x.get("date", ""))[:10])
+        if d.year != self.year:
+            return
+        sec = int(x.get("seconds") or 0)
+        unf = int(x.get("unfocused_seconds") or 0)
+        self.time_days[d] = max(self.time_days.get(d, (0, 0)), (sec, unf))
 
     # ---- output --------------------------------------------------------------
     def result(self):
@@ -730,6 +777,9 @@ def _export_kind(name):
     return None
 
 
+MAX_FILE_BYTES = 2 * 1024 ** 3   # skip any single file or zip member over 2 GiB
+
+
 def _export_part(name, raw, ex, seen):
     """Parse one export file by its name; identical files are read once."""
     kind = _export_kind(name)
@@ -739,11 +789,16 @@ def _export_part(name, raw, ex, seen):
     if h in seen:
         return
     seen.add(h)
-    d = json.loads(raw)
+    try:
+        d = json.loads(raw)
+    except Exception:
+        ex["malformed"] += 1
+        return
     if kind == "conversations.json" and isinstance(d, list):
         ex["conversations"] += d
-        ex["owners"].update(str((c.get("account") or {}).get("uuid")) for c in d
-                            if isinstance(c, dict) and c.get("account"))
+        ex["owners"].update(str(c["account"]["uuid"]) for c in d
+                            if isinstance(c, dict) and isinstance(c.get("account"), dict)
+                            and c["account"].get("uuid"))
     elif kind == "projects.json" and isinstance(d, list):
         ex["projects"] += len(d)
     elif kind == "session_transcripts.json":
@@ -766,9 +821,13 @@ def _export_part(name, raw, ex, seen):
 
 def _read_zip(path, ex, seen):
     with zipfile.ZipFile(path) as z:
-        for n in z.namelist():
-            if _export_kind(n):
-                _export_part(n, z.read(n), ex, seen)
+        for info in z.infolist():
+            if not _export_kind(info.filename):
+                continue
+            if info.file_size > MAX_FILE_BYTES:
+                ex["skipped"] += 1
+                continue
+            _export_part(info.filename, z.read(info), ex, seen)
 
 
 def load_export(path):
@@ -776,12 +835,27 @@ def load_export(path):
 
     `path` may be the export folder (or a folder such as Downloads holding the unzipped
     parts and/or the export zips), a single export zip, or one of the JSON files.
-    Returns a dict of the parts found, or None.
+    Returns a dict of the parts found, or None. Errors are reported by type and count
+    only: no file names, paths or field values are printed.
     """
     path = os.path.expanduser(path)
     ex = {"conversations": [], "projects": 0, "cloud": [], "time": [], "design": [],
-          "artifacts": [], "owners": set()}
+          "artifacts": [], "owners": set(), "malformed": 0, "skipped": 0}
     seen = set()
+
+    def read_file(fp, name):
+        if os.path.getsize(fp) > MAX_FILE_BYTES:
+            ex["skipped"] += 1
+            return
+        with open(fp, "rb") as fh:
+            _export_part(name, fh.read(), ex, seen)
+
+    def read_zip(fp):
+        try:
+            _read_zip(fp, ex, seen)
+        except (zipfile.BadZipFile, OSError):
+            ex["malformed"] += 1
+
     try:
         if os.path.isdir(path):
             root_depth = path.rstrip(os.sep).count(os.sep)
@@ -793,18 +867,18 @@ def load_export(path):
                     fp = os.path.join(dp, fn)
                     rel = os.path.relpath(fp, path)
                     if _export_kind(rel):
-                        with open(fp, "rb") as fh:
-                            _export_part(rel, fh.read(), ex, seen)
+                        read_file(fp, rel)
                     elif EXPORT_ZIP_RE.match(fn) and zipfile.is_zipfile(fp):
-                        _read_zip(fp, ex, seen)
+                        read_zip(fp)
         elif zipfile.is_zipfile(path):
-            _read_zip(path, ex, seen)
+            read_zip(path)
         else:
-            with open(path, "rb") as fh:
-                _export_part(os.path.basename(path), fh.read(), ex, seen)
+            read_file(path, os.path.basename(path))
     except Exception as e:
-        print(f"! Could not read export at that path ({type(e).__name__}).", file=sys.stderr)
+        print(f"! Could not read the export ({type(e).__name__}).", file=sys.stderr)
         return None
+    if ex["skipped"]:
+        print(f"! Skipped {ex['skipped']} file(s) over 2 GiB.", file=sys.stderr)
     if not any(ex[k] for k in ("conversations", "cloud", "time", "design", "artifacts")):
         print("! No Claude.ai export files found at that path.", file=sys.stderr)
         return None
@@ -919,31 +993,94 @@ def demo(year):
 # Privacy gate: every string in the output must be an allowlisted label,
 # a date, or a fixed key. Anything else aborts.
 # --------------------------------------------------------------------------
-SAFE_STRINGS = (set(BUILTIN_TOOLS.values()) | set(BUILTIN_INTEGRATIONS.values()) | set(ARTIFACT_KIND.values()) | {"Other"} | BUILTIN_COMMANDS | set(PUBLIC_SKILLS.values())
-                | set(EXT_LANG.values()) | SHELL_TOOLS | set(TOPICS) | {"Connectors", "Other tools"}
-                | {"Terminal", "Desktop app", "VS Code", "Agent SDK", "JetBrains", "Web", "Cloud", "Claude Code", "Claude Design", "Design previews",
-                   "Claude.ai"} | {a[0] for a in ARCHETYPES.values()} | {a[1] for a in ARCHETYPES.values()}
-                | set(ARCHETYPES))
-SAFE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}|(Opus|Sonnet|Haiku|Fable)( \d{1,2}(\.\d{1,2})?)?|[a-z_]+)$")
+FEATURE_KEYS = {"Subagents", "Connectors (MCP)", "Skills", "Plan mode", "Web research",
+                "Agentic coding", "Terminal", "Multiple models", "Artifacts", "Code execution",
+                "Git workflow", "Automated tests"}
+SURFACES = {"Terminal", "Desktop app", "VS Code", "Agent SDK", "JetBrains", "Web", "Cloud",
+            "Claude Code", "Claude Design", "Claude.ai"}
+SOURCES = {"Claude Code", "Claude.ai", "Claude Design"}
+TOOL_LABELS = (set(BUILTIN_TOOLS.values()) | set(BUILTIN_INTEGRATIONS.values())
+               | {"Connectors", "Other tools", "Design previews"})
+ARTIFACT_LABELS = set(ARTIFACT_KIND.values()) | {"Other"}
+
+# Every key the collector (and render.py) may write, at any depth, outside the label dicts.
+SCHEMA_KEYS = {
+    "schema", "year", "generated", "demo", "sources", "days_active", "longest_streak",
+    "streak_end", "first_day", "busiest_day", "busiest_day_prompts", "calendar", "prompts",
+    "sessions", "code_sessions", "chat_sessions", "design_sessions", "active_hours",
+    "longest_session_min", "hours", "peak_hour", "weekdays", "months", "night_share",
+    "early_share", "weekend_share", "avg_prompt_words", "longest_prompt_words", "polite_share",
+    "interrupts", "tokens", "input", "output", "cache_read", "cache_write", "output_is_estimate",
+    "words_by_claude", "models", "tools", "tool_calls", "connectors_used", "connector_calls",
+    "skills_used", "skill_calls", "public_skills", "subagents", "plan_mode", "commands",
+    "custom_commands", "languages", "lines_written", "files_touched", "shell", "git_commits",
+    "test_runs", "web_lookups", "topics", "surfaces", "attachments", "chat_projects", "features",
+    "artifacts", "made", "by_kind", "time", "hours", "focused_hours", "since", "days",
+    "best_day", "best_day_hours", "archetype", "key", "name", "blurb",
+}
+
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+MODEL_RE = re.compile(r"^(Opus|Sonnet|Haiku|Fable)( \d{1,2}(\.\d{1,2})?)?$")
+
+# Dicts whose keys are labels rather than schema keys: field -> test for one key.
+LABEL_FIELDS = {
+    "calendar": DATE_RE.match,
+    "models": MODEL_RE.match,
+    "tools": TOOL_LABELS.__contains__,
+    "public_skills": set(PUBLIC_SKILLS.values()).__contains__,
+    "commands": BUILTIN_COMMANDS.__contains__,
+    "languages": set(EXT_LANG.values()).__contains__,
+    "shell": SHELL_TOOLS.__contains__,
+    "topics": set(TOPICS).__contains__,
+    "surfaces": SURFACES.__contains__,
+    "features": FEATURE_KEYS.__contains__,
+    "by_kind": ARTIFACT_LABELS.__contains__,
+}
+
+# String values may only be one of these labels, a date or a model label.
+SAFE_VALUES = (TOOL_LABELS | set(PUBLIC_SKILLS.values()) | BUILTIN_COMMANDS
+               | set(EXT_LANG.values()) | SHELL_TOOLS | set(TOPICS) | SURFACES | SOURCES
+               | FEATURE_KEYS | ARTIFACT_LABELS | set(ARCHETYPES)
+               | {a[0] for a in ARCHETYPES.values()} | {a[1] for a in ARCHETYPES.values()})
 
 
-def privacy_check(obj, path="$"):
+class PrivacyError(ValueError):
+    pass
+
+
+def privacy_check(obj, path="$", field=None):
+    """Raise PrivacyError unless every key and string is on an allowlist.
+
+    The message names only the JSON path, never the offending text.
+    """
     if isinstance(obj, dict):
+        label_ok = LABEL_FIELDS.get(field)
         for k, v in obj.items():
-            privacy_check(k, path + ".key")
-            privacy_check(v, f"{path}.{k}")
+            ok = isinstance(k, str) and (bool(label_ok(k)) if label_ok else k in SCHEMA_KEYS)
+            if not ok:
+                raise PrivacyError(f"Privacy gate blocked an unexpected key in {path}")
+            privacy_check(v, f"{path}.{k}" if not label_ok else f"{path}[label]", k if not label_ok else None)
     elif isinstance(obj, list):
         for i, v in enumerate(obj):
-            privacy_check(v, f"{path}[{i}]")
+            privacy_check(v, f"{path}[{i}]", field)
     elif isinstance(obj, str):
-        if obj not in SAFE_STRINGS and not SAFE_RE.match(obj) and obj not in r_feature_keys():
-            raise ValueError(f"Privacy gate blocked an unexpected string at {path}")
+        if not (obj in SAFE_VALUES or DATE_RE.match(obj) or MODEL_RE.match(obj)):
+            raise PrivacyError(f"Privacy gate blocked an unexpected string at {path}")
+    elif obj is None or isinstance(obj, (bool, int, float)):
+        return
+    else:
+        raise PrivacyError(f"Privacy gate blocked an unexpected value type at {path}")
 
 
-def r_feature_keys():
-    return {"Subagents", "Connectors (MCP)", "Skills", "Plan mode", "Web research", "Agentic coding",
-            "Terminal", "Multiple models", "Artifacts", "Code execution", "Git workflow",
-            "Automated tests"}
+# Outputs go to their own folder in the home directory, never the current folder: in
+# Claude Code that is usually a work repository, where `git add .` would pick them up.
+DEFAULT_OUT_DIR = os.path.join("~", "claude-wrapped")
+
+
+def default_out(name):
+    d = os.path.expanduser(DEFAULT_OUT_DIR)
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, name)
 
 
 def main():
@@ -954,14 +1091,18 @@ def main():
     ap.add_argument("--export", action="append", default=[],
                     help="Claude.ai data export: its folder (e.g. ~/Downloads with the unzipped "
                          "parts or the export zips), one .zip, or a single export JSON file")
-    ap.add_argument("--out", default="claude-wrapped-stats.json")
+    ap.add_argument("--allow-multiple-accounts", action="store_true",
+                    help="combine exports from more than one Claude account")
+    ap.add_argument("--out", help="stats file to write (default: ~/claude-wrapped/claude-wrapped-stats.json)")
     ap.add_argument("--demo", action="store_true", help="write sample data instead")
     a = ap.parse_args()
+    out = a.out or default_out("claude-wrapped-stats.json")
 
     if a.demo:
         res = demo(a.year)
     else:
         acc = Acc(a.year)
+        acc.allow_multiple_accounts = a.allow_multiple_accounts
         dirs = a.claude_dir or [d for d in {os.path.expanduser("~/.claude"),
                                              os.environ.get("CLAUDE_CONFIG_DIR", "")} if d]
         n_files = sum(acc.read_claude_code(os.path.expanduser(d)) for d in dirs if os.path.isdir(os.path.expanduser(d)))
@@ -971,6 +1112,8 @@ def main():
         print(f"Scanned {n_files} Claude Code transcript files, {n_conv} Claude.ai conversations, "
               f"{n_cloud} Claude Code cloud sessions, {n_design} Claude Design chats, "
               f"{sum(acc.artifacts.values())} artifacts and {len(acc.time_days)} days of tracked time.")
+        if acc.malformed:
+            print(f"Note: skipped {acc.malformed} malformed record(s).", file=sys.stderr)
         res = acc.result()
         if not res:
             print(f"No usage found for {a.year}. Try --year, or add a Claude.ai export with --export.",
@@ -980,10 +1123,14 @@ def main():
             print("Note: Claude Code keeps transcripts for 30 days by default (cleanupPeriodDays). "
                   "For a full year, add your Claude.ai export with --export.", file=sys.stderr)
 
-    privacy_check(res)
-    with open(a.out, "w", encoding="utf-8") as fh:
+    try:
+        privacy_check(res)
+    except PrivacyError as e:
+        print(f"Stopped: {e}. Nothing was written.", file=sys.stderr)
+        sys.exit(1)
+    with open(out, "w", encoding="utf-8") as fh:
         json.dump(res, fh, indent=1)
-    print(f"Wrote {a.out}: {res['prompts']} prompts over {res['days_active']} days "
+    print(f"Wrote {out}: {res['prompts']} prompts over {res['days_active']} days "
           f"-> archetype '{res['archetype']['name']}'. Privacy gate passed.")
 
 
