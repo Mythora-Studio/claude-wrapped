@@ -1,0 +1,1 @@
+{"account_uuid": "11111111-1111-4111-8111-111111111111", "reflections": [{"date": "2026-03-02", "seconds": 3600, "unfocused_seconds": 600}, {"date": "2026-06-10", "seconds": 1800, "unfocused_seconds": null}, {"date": "bad-date", "seconds": "x"}]}

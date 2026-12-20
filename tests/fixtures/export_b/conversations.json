@@ -1,0 +1,27 @@
+[
+ {
+  "uuid": "z1",
+  "name": "other",
+  "created_at": "2026-04-01T10:00:00Z",
+  "account": {
+   "uuid": "22222222-2222-4222-8222-222222222222"
+  },
+  "chat_messages": [
+   {
+    "uuid": "m-2026-04-01T10:00:00Z",
+    "sender": "human",
+    "text": "hello from another account",
+    "content": [
+     {
+      "type": "text",
+      "text": "hello from another account"
+     }
+    ],
+    "created_at": "2026-04-01T10:00:00Z",
+    "updated_at": "2026-04-01T10:00:00Z",
+    "attachments": [],
+    "files": []
+   }
+  ]
+ }
+]
