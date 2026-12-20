@@ -182,6 +182,28 @@ class ExportReadingTest(unittest.TestCase):
             finally:
                 cs.MAX_FILE_BYTES = old
 
+    def test_broken_zip_member_does_not_drop_the_rest(self):
+        good = read(os.path.join(FIX, "export_a", "conversations.json"), "rb")
+        with tempfile.TemporaryDirectory() as d:
+            with zipfile.ZipFile(os.path.join(d, "conversations-000.zip"), "w") as zf:
+                zf.writestr("conversations.json", good)
+            bad = os.path.join(d, "conversations-001.zip")
+            with zipfile.ZipFile(bad, "w") as zf:
+                zf.writestr("conversations.json", b"[" + b" " * 64 + b"]")
+            raw = bytearray(read(bad, "rb"))
+            for sig, off in ((b"PK\x03\x04", 8), (b"PK\x01\x02", 10)):   # set the compression
+                i = raw.index(sig)                                       # method to 99, which
+                raw[i + off:i + off + 2] = (99).to_bytes(2, "little")    # zipfile can't read
+            with open(bad, "wb") as fh:
+                fh.write(bytes(raw))
+            with self.assertRaises(NotImplementedError):
+                with zipfile.ZipFile(bad) as zf:
+                    zf.read("conversations.json")
+            ex = cs.load_export(d)
+            self.assertIsNotNone(ex)
+            self.assertEqual(len(ex["conversations"]), 3)
+            self.assertEqual(ex["malformed"], 1)
+
     def test_nanosecond_timestamps(self):
         self.assertEqual(cs.parse_ts("2026-05-01T10:00:00.123456789Z").year, 2026)
         self.assertEqual(cs.parse_ts("2026-05-01T10:00:00.12345678Z").year, 2026)
@@ -249,6 +271,16 @@ class PageFieldsTest(unittest.TestCase):
             self.assertNotIn(gone, blob)
         self.assertNotIn("best_day", blob["time"])
         cs.privacy_check(blob)
+
+    def test_only_clock_reads_hours(self):
+        # D.hours are rounded 0-100 bar heights: anything else must use D.peak_hour.
+        src = read(TEMPLATE)
+        start = src.index("function clock(")
+        end = src.index("\n}\n", start)
+        outside = src[:start] + src[end:]
+        self.assertIsNone(re.search(r"\bD\.hours\b", outside),
+                          "template code outside clock() reads D.hours")
+        self.assertIn("const h = D.hours", src[start:end])
 
     def test_heatmap_levels_match_template_logic(self):
         cal = {f"2026-01-{d:02d}": v for d, v in enumerate([1, 2, 3, 4, 5, 6, 7, 8, 9, 50], 1)}
