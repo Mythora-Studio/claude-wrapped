@@ -32,7 +32,7 @@ Wrapped-style posts only work if people feel safe posting them. So:
 
 - **Everything runs on your machine.** The scripts import only Python's standard library and none of its networking modules, and the page makes no network requests: fonts are embedded, and the only web address in it is the "Make yours" link to this repo. CI checks both on every change.
 - **Counts only.** The output file holds numbers plus labels from fixed allowlists, for example "Python" or "Web search".
-- **A privacy gate.** Before anything is written, every key and every string in the output is checked: keys against a fixed schema, strings against the allowlist for their field, dates and model names against strict patterns. Anything unexpected aborts the run. `render.py` re-checks, so a hand-edited file can't slip through.
+- **A privacy gate.** Before anything is written, every key and every string in the output is checked. Keys must be in a fixed schema, or, in label fields such as tools or topics, in that field's allowlist. String values must be in the combined label allowlist or match the strict date or model-name pattern. Anything unexpected aborts the run. `render.py` re-checks, so a hand-edited file can't slip through.
 - **The page embeds only what it shows.** `render.py` drops every field the slides don't use, and turns the calendar into heatmap levels 1–4 and the clock into 0–100 bars.
 - **Never in the output:** prompt text, file paths, folder or project names, git branches, conversation titles, connector names, custom skill or command names, email addresses.
 - **Topics are classified locally.** Prompts are matched against broad keyword themes in memory. Only the theme counts are kept.
@@ -115,6 +115,14 @@ To install a version you've reviewed instead of whatever is newest, add the mark
 ```bash
 /plugin marketplace add Mythora-Studio/claude-wrapped#v1.0.1
 ```
+
+Or pin it to an exact commit, using the full 40-character commit SHA:
+
+```bash
+/plugin marketplace add Mythora-Studio/claude-wrapped#<commit-sha>
+```
+
+A commit pin is stricter than a tag: a tag can be moved to a different commit later, a commit SHA can't.
 
 Each [release](https://github.com/Mythora-Studio/claude-wrapped/releases) lists the SHA-256 of `collect_stats.py` and `render.py`, so you can check the files you run (`shasum -a 256 <file>`).
 
