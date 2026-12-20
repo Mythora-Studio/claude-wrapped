@@ -62,6 +62,18 @@ BUILTIN_TOOLS = {
 IGNORED_TOOLS = {"ToolSearch", "tool_search", "TaskOutput", "TaskStop"}
 # claude.ai names its built-in integrations "<integration>:<tool>"; these are product features,
 # not user-specific connectors, so they get a label. Any other "<x>:<y>" name is a connector.
+# Claude Design's own tool names, mapped onto the shared labels above.
+DESIGN_TOOL_ALIASES = {"str_replace_edit": "Edit", "read_file": "Read", "grep": "Grep",
+                       "write_file": "Write", "run_script": "code_execution",
+                       "eval_js": "code_execution", "fork_verifier_agent": "Agent",
+                       "list_files": "Glob"}
+DESIGN_PREVIEW_TOOLS = {"show_html", "save_screenshot", "multi_screenshot", "view_image"}
+ARTIFACT_KIND = {"claude_design": "Designs", "claude_design_systems": "Design systems",
+                 "code": "Apps & code", "application/vnd.ant.react": "Apps & code",
+                 "text/html": "Apps & code", "html": "Apps & code", "react": "Apps & code",
+                 "text/markdown": "Documents", "markdown": "Documents", "document": "Documents",
+                 "image/svg+xml": "Visuals", "svg": "Visuals", "mermaid": "Visuals",
+                 "application/vnd.ant.mermaid": "Visuals"}
 BUILTIN_INTEGRATIONS = {"claude-in-chrome": "Browser use", "visualize": "Visuals",
                         "computer-use": "Computer use"}
 
@@ -151,7 +163,9 @@ def parse_ts(s):
     try:
         if isinstance(s, (int, float)):
             return dt.datetime.fromtimestamp(s / 1000 if s > 1e11 else s)
-        s = s.replace("Z", "+00:00")
+        s = s.strip().replace("Z", "+00:00")
+        # normalise fractional seconds to exactly 6 digits (exports use 0-9 digits)
+        s = re.sub(r"(T\d{2}:\d{2}:\d{2})(?:\.(\d+))?", lambda m: m.group(1) + "." + (m.group(2) or "").ljust(6, "0")[:6], s, count=1)
         t = dt.datetime.fromisoformat(s)
         if t.tzinfo is not None:
             t = t.astimezone().replace(tzinfo=None)  # local wall-clock time
@@ -215,6 +229,7 @@ class Acc:
         self.seen_tool = set()
         self.sources = set()
         self.time_days = {}         # date -> (seconds, unfocused_seconds) from Reflect
+        self.artifacts = collections.Counter()   # artifact category -> count (no titles)
 
     def in_year(self, t):
         return t is not None and t.year == self.year
@@ -296,7 +311,7 @@ class Acc:
                 self.langs[EXT_LANG[ext]] += 1
             if path:
                 self.files_touched.add(hash(path))  # count only
-            body = inp.get("content") or inp.get("new_string") or inp.get("file_text") or ""
+            body = inp.get("content") or inp.get("new_string") or inp.get("new_str") or inp.get("file_text") or ""
             if name == "MultiEdit":
                 body = "\n".join(str(e.get("new_string", "")) for e in inp.get("edits", []) if isinstance(e, dict))
             if isinstance(body, str) and body:
@@ -409,6 +424,9 @@ class Acc:
             self.read_cloud(recs)
         for rows in ex["time"]:
             self.read_time(rows)
+        for chat in ex["design"]:
+            self.read_design(chat, ex["owners"])
+        self.read_artifacts(ex["artifacts"], ex["owners"])
         convs = ex["conversations"]
         if convs:
             self.sources.add("Claude.ai")
@@ -492,6 +510,54 @@ class Acc:
                 if b.get("type") == "text":
                     self.tokens["output_est"] += int(words(b.get("text") or "") / 0.75)
 
+    # ---- Claude Design (design_chats/<chat>.json) ---------------------------
+    def read_design(self, chat, owners):
+        sid = "design:" + str(chat.get("uuid", id(chat)))
+        found = False
+        for m in chat.get("messages") or []:
+            if not isinstance(m, dict):
+                continue
+            c = m.get("content") if isinstance(m.get("content"), dict) else {}
+            t = parse_ts(c.get("timestamp") or m.get("created_at"))
+            if not self.in_year(t):
+                continue
+            found = True
+            if m.get("role") == "user":
+                author = c.get("authorAccountUuid")
+                if author and owners and str(author) not in owners:
+                    continue  # a collaborator's message in a shared project
+                self.add_prompt(t, str(c.get("content") or ""), sid, "Claude Design")
+                if sid in self.sessions:
+                    self.sessions[sid][2] = "design"
+                continue
+            self.touch(sid, t, "design")
+            self.tokens["output_est"] += int(words(str(c.get("content") or "")) / 0.75)
+            for b in c.get("contentBlocks") or []:
+                tc = b.get("toolCall") if isinstance(b, dict) else None
+                if not isinstance(tc, dict):
+                    continue
+                name = str(tc.get("name") or "")
+                if name in ("done",):
+                    continue
+                if name in DESIGN_PREVIEW_TOOLS:
+                    self.tools["Design previews"] += 1
+                    continue
+                self.add_tool(DESIGN_TOOL_ALIASES.get(name, name), tc.get("input"))
+        if found:
+            self.sources.add("Claude Design")
+            if sid in self.sessions:
+                self.sessions[sid][2] = "design"
+
+    # ---- artifacts (artifact_data/.../artifacts.json): counted by category only ----
+    def read_artifacts(self, rows, owners):
+        for r in rows:
+            t = parse_ts(r.get("created_at"))
+            if not self.in_year(t):
+                continue
+            if owners and r.get("owner_account") and str(r["owner_account"]) not in owners:
+                continue
+            self.artifacts[ARTIFACT_KIND.get(str(r.get("type") or ""), "Other")] += 1
+
     # ---- Reflect "time spent" (reflections/<account>/time_spent.json) ------
     def read_time(self, rows):
         for x in rows or []:
@@ -541,6 +607,7 @@ class Acc:
             longest_session = max(longest_session, s)
         lens = [w for _, w in self.prompts]
         code_sessions = sum(1 for s in self.sessions.values() if s[2] == "code")
+        design_sessions = sum(1 for s in self.sessions.values() if s[2] == "design")
         chat_sessions = sum(1 for s in self.sessions.values() if s[2] == "chat")
 
         tok = dict(self.tokens)
@@ -554,7 +621,7 @@ class Acc:
             "Agentic coding": self.lines_written > 0,
             "Terminal": self.tools.get("Terminal", 0) > 0,
             "Multiple models": len(self.models) > 1,
-            "Artifacts": self.tools.get("Artifacts", 0) > 0,
+            "Artifacts": self.tools.get("Artifacts", 0) > 0 or sum(self.artifacts.values()) > 0,
             "Code execution": self.tools.get("Code execution", 0) > 0,
             "Git workflow": self.git_commits > 0,
             "Automated tests": self.test_runs > 0,
@@ -576,6 +643,7 @@ class Acc:
             "sessions": len(self.sessions),
             "code_sessions": code_sessions,
             "chat_sessions": chat_sessions,
+            "design_sessions": design_sessions,
             "active_hours": round(active_min / 60, 1),
             "longest_session_min": round(longest_session),
             "hours": hours,
@@ -621,6 +689,9 @@ class Acc:
             "chat_projects": self.projects,
             "features": features,
         }
+        if self.artifacts:
+            res["artifacts"] = {"made": sum(self.artifacts.values()),
+                                "by_kind": dict(self.artifacts.most_common())}
         if self.time_days:
             td = sorted(self.time_days)
             tot = sum(v[0] for v in self.time_days.values())
@@ -639,39 +710,64 @@ class Acc:
 
 
 # Files we read from a Claude.ai export. Older exports are one zip; newer ones arrive as
-# several zips (conversations-000.zip, claude_code_cloud-000.zip, reflections-000.zip, ...)
-# listed in a manifest. Everything else in the export (memories, projects' content,
-# account data, login history, channels) is never opened.
-EXPORT_FILES = ("conversations.json", "projects.json", "session_transcripts.json", "time_spent.json")
-EXPORT_ZIP_RE = re.compile(r"^(data-.*|(conversations|projects|reflections|claude_code_cloud)-\d+)\.zip$")
+# several zips (conversations-000.zip, claude_code_cloud-000.zip, reflections-000.zip,
+# design_chats-000.zip, artifact_data-000.zip, ...) listed in a manifest. Everything else in
+# the export (memories, projects' content, account data, login history, channels) is never opened.
+EXPORT_ZIP_RE = re.compile(r"^(data-.*|(conversations|projects|reflections|claude_code_cloud|"
+                           r"design_chats|artifact_data)-\d+)\.zip$")
+
+
+def _export_kind(name):
+    parts = name.replace("\\", "/").split("/")
+    base = parts[-1]
+    if base.startswith("channel_"):
+        return None
+    if base in ("conversations.json", "projects.json", "session_transcripts.json",
+                "time_spent.json", "artifacts.json"):
+        return base
+    if base.endswith(".json") and any(p.startswith("design_chats") for p in parts[:-1]):
+        return "design"
+    return None
 
 
 def _export_part(name, raw, ex, seen):
     """Parse one export file by its name; identical files are read once."""
+    kind = _export_kind(name)
+    if not kind:
+        return
     h = hashlib.sha1(raw).hexdigest()
     if h in seen:
         return
     seen.add(h)
     d = json.loads(raw)
-    base = name.replace("\\", "/").rsplit("/", 1)[-1]
-    if base == "conversations.json" and isinstance(d, list):
+    if kind == "conversations.json" and isinstance(d, list):
         ex["conversations"] += d
-    elif base == "projects.json" and isinstance(d, list):
+        ex["owners"].update(str((c.get("account") or {}).get("uuid")) for c in d
+                            if isinstance(c, dict) and c.get("account"))
+    elif kind == "projects.json" and isinstance(d, list):
         ex["projects"] += len(d)
-    elif base == "session_transcripts.json":
+    elif kind == "session_transcripts.json":
         recs = d.get("claude_code_cloud") if isinstance(d, dict) else d
         if isinstance(recs, list):
             ex["cloud"].append(recs)
-    elif base == "time_spent.json":
+    elif kind == "time_spent.json":
         rows = d.get("reflections") if isinstance(d, dict) else d
+        if isinstance(d, dict) and d.get("account_uuid"):
+            ex["owners"].add(str(d["account_uuid"]))
         if isinstance(rows, list):
             ex["time"].append(rows)
+    elif kind == "artifacts.json":
+        rows = d.get("artifacts") if isinstance(d, dict) else d
+        if isinstance(rows, list):
+            ex["artifacts"] += [r for r in rows if isinstance(r, dict)]
+    elif kind == "design" and isinstance(d, dict) and isinstance(d.get("messages"), list):
+        ex["design"].append(d)
 
 
 def _read_zip(path, ex, seen):
     with zipfile.ZipFile(path) as z:
         for n in z.namelist():
-            if n.replace("\\", "/").rsplit("/", 1)[-1] in EXPORT_FILES:
+            if _export_kind(n):
                 _export_part(n, z.read(n), ex, seen)
 
 
@@ -680,10 +776,11 @@ def load_export(path):
 
     `path` may be the export folder (or a folder such as Downloads holding the unzipped
     parts and/or the export zips), a single export zip, or one of the JSON files.
-    Returns {"conversations": [...], "projects": n, "cloud": [[...]], "time": [[...]]} or None.
+    Returns a dict of the parts found, or None.
     """
     path = os.path.expanduser(path)
-    ex = {"conversations": [], "projects": 0, "cloud": [], "time": []}
+    ex = {"conversations": [], "projects": 0, "cloud": [], "time": [], "design": [],
+          "artifacts": [], "owners": set()}
     seen = set()
     try:
         if os.path.isdir(path):
@@ -694,9 +791,10 @@ def load_export(path):
                     dns[:] = []
                 for fn in fns:
                     fp = os.path.join(dp, fn)
-                    if fn in EXPORT_FILES and not fn.startswith("channel_"):
+                    rel = os.path.relpath(fp, path)
+                    if _export_kind(rel):
                         with open(fp, "rb") as fh:
-                            _export_part(fn, fh.read(), ex, seen)
+                            _export_part(rel, fh.read(), ex, seen)
                     elif EXPORT_ZIP_RE.match(fn) and zipfile.is_zipfile(fp):
                         _read_zip(fp, ex, seen)
         elif zipfile.is_zipfile(path):
@@ -707,7 +805,7 @@ def load_export(path):
     except Exception as e:
         print(f"! Could not read export at that path ({type(e).__name__}).", file=sys.stderr)
         return None
-    if not (ex["conversations"] or ex["cloud"] or ex["time"]):
+    if not any(ex[k] for k in ("conversations", "cloud", "time", "design", "artifacts")):
         print("! No Claude.ai export files found at that path.", file=sys.stderr)
         return None
     return ex
@@ -807,6 +905,9 @@ def demo(year):
                      "Web research": True, "Agentic coding": True, "Terminal": True,
                      "Multiple models": True, "Artifacts": True, "Code execution": True,
                      "Git workflow": True, "Automated tests": False},
+        "design_sessions": 46,
+        "artifacts": {"made": 38, "by_kind": {"Apps & code": 17, "Designs": 12, "Documents": 6,
+                                              "Design systems": 3}},
         "time": {"hours": 186.4, "focused_hours": 151.2, "since": f"{year}-10-05", "days": 58,
                  "best_day": f"{year}-11-18", "best_day_hours": 7.9},
     }
@@ -818,9 +919,9 @@ def demo(year):
 # Privacy gate: every string in the output must be an allowlisted label,
 # a date, or a fixed key. Anything else aborts.
 # --------------------------------------------------------------------------
-SAFE_STRINGS = (set(BUILTIN_TOOLS.values()) | set(BUILTIN_INTEGRATIONS.values()) | BUILTIN_COMMANDS | set(PUBLIC_SKILLS.values())
+SAFE_STRINGS = (set(BUILTIN_TOOLS.values()) | set(BUILTIN_INTEGRATIONS.values()) | set(ARTIFACT_KIND.values()) | {"Other"} | BUILTIN_COMMANDS | set(PUBLIC_SKILLS.values())
                 | set(EXT_LANG.values()) | SHELL_TOOLS | set(TOPICS) | {"Connectors", "Other tools"}
-                | {"Terminal", "Desktop app", "VS Code", "Agent SDK", "JetBrains", "Web", "Cloud", "Claude Code",
+                | {"Terminal", "Desktop app", "VS Code", "Agent SDK", "JetBrains", "Web", "Cloud", "Claude Code", "Claude Design", "Design previews",
                    "Claude.ai"} | {a[0] for a in ARCHETYPES.values()} | {a[1] for a in ARCHETYPES.values()}
                 | set(ARCHETYPES))
 SAFE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}|(Opus|Sonnet|Haiku|Fable)( \d{1,2}(\.\d{1,2})?)?|[a-z_]+)$")
@@ -866,8 +967,10 @@ def main():
         n_files = sum(acc.read_claude_code(os.path.expanduser(d)) for d in dirs if os.path.isdir(os.path.expanduser(d)))
         n_conv = sum(acc.read_export(p) for p in a.export)
         n_cloud = sum(1 for s in acc.sessions if s.startswith("cloud:"))
+        n_design = sum(1 for s in acc.sessions if s.startswith("design:"))
         print(f"Scanned {n_files} Claude Code transcript files, {n_conv} Claude.ai conversations, "
-              f"{n_cloud} Claude Code cloud sessions and {len(acc.time_days)} days of tracked time.")
+              f"{n_cloud} Claude Code cloud sessions, {n_design} Claude Design chats, "
+              f"{sum(acc.artifacts.values())} artifacts and {len(acc.time_days)} days of tracked time.")
         res = acc.result()
         if not res:
             print(f"No usage found for {a.year}. Try --year, or add a Claude.ai export with --export.",

@@ -68,7 +68,7 @@ Claude runs the collector, shows you the headline numbers to approve, renders th
 ### Get your whole year
 
 - **Claude Code** keeps transcripts for **30 days** by default. To keep next year's full history, add `"cleanupPeriodDays": 400` to `~/.claude/settings.json`.
-- **Claude.ai chats:** go to Settings → Privacy → **Export data**. The export covers your whole account across devices: chats from web, desktop and mobile, Claude Code sessions in the cloud, and the time Reflect tracked. You get a `manifest-….json` with several download links. Open `conversations`, `claude_code_cloud` and `reflections` in the browser where you're signed in to claude.ai. Then point Claude at your Downloads folder, or run the collector yourself:
+- **Claude.ai chats:** go to Settings → Privacy → **Export data**. The export covers your whole account across devices: chats from web, desktop and mobile, Claude Code sessions in the cloud, Claude Design chats, your artifacts, and the time Reflect tracked. You get a `manifest-….json` with several download links. Open `conversations`, `claude_code_cloud`, `reflections`, `design_chats` and `artifact_data` in the browser where you're signed in to claude.ai. Then point Claude at your Downloads folder, or run the collector yourself:
 
 ```bash
 python3 skills/claude-wrapped/scripts/collect_stats.py --year 2026 --export ~/Downloads

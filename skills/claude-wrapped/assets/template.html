@@ -134,6 +134,7 @@ const P = {
   pink: ['#ffd6e0','#120d0b','#00a86b'], teal: ['#0d7680','#ffffff','#ffd6e0'],
   lime: ['#e6f5c8','#00463c','#ff4a1c'], claret: ['#990f3d','#ffe3dc','#ffd23f'],
   white: ['#ffffff','#120d0b','#ff4a1c'], emerald: ['#00a86b','#06222e','#ffffff'],
+  sun: ['#ffd23f','#120d0b','#990f3d'],
 };
 const shapes = (c, a='-90px', b='38%', z=240) => `<i class="shape" style="width:${z}px;height:${z}px;right:${a};top:${b};background:${c}"></i>`;
 
@@ -300,6 +301,20 @@ function build() {
 `);
   }
 
+  const ART = D.artifacts || {};
+  const previews = (D.tools || {})['Design previews'] || 0;
+  if (ART.made || D.design_sessions) add(P.sun, `
+    ${shapes('#990f3d','-80px','-60px',200)}
+    <p class="fx lead">Along the way you made</p>
+    <div class="fx big" data-count="${ART.made || D.design_sessions}">${fmt(ART.made || D.design_sessions)}</div>
+    <h2 class="fx">${ART.made ? (ART.made === 1 ? 'artifact.' : 'artifacts.') : (D.design_sessions === 1 ? 'design project.' : 'design projects.')}</h2>
+    <div class="grow"></div>
+    ${ART.by_kind ? rankList(top(ART.by_kind, 4)) : ''}
+    <div class="grid2 fx" style="position:relative">
+      ${D.design_sessions ? `<div class="stat"><b>${fmt(D.design_sessions)}</b><span>Claude Design ${D.design_sessions === 1 ? 'chat' : 'chats'}</span></div>` : ''}
+      ${previews ? `<div class="stat"><b>${compact(previews)}</b><span>design previews rendered</span></div>` : ''}
+    </div>`);
+
   const agentic = D.subagents + D.connector_calls + D.skill_calls + D.plan_mode;
   if (agentic > 0) add(P.claret, `
     <p class="fx lead">You didn't just chat.</p>
@@ -452,6 +467,7 @@ function caption() {
     `• ${fmt(D.prompts)} prompts across ${fmt(D.sessions)} sessions\n` +
     (D.time && D.time.hours ? `• ${fmt(Math.round(D.time.hours))} hours with Claude since ${day(D.time.since).toLocaleDateString('en-US',{month:'long',day:'numeric'})}\n` : '') +
     (D.lines_written ? `• ${fmt(D.lines_written)} lines of code written together\n` : '') +
+    (D.artifacts && D.artifacts.made ? `• ${fmt(D.artifacts.made)} artifacts made${D.design_sessions ? `, ${fmt(D.design_sessions)} Claude Design projects` : ''}\n` : '') +
     (D.subagents ? `• ${fmt(D.subagents)} subagents launched, ${fmt(D.connectors_used)} connectors in use\n` : '') +
     `• ${fy} of ${Object.keys(F).length} power features unlocked\n\n` +
     `My Claude personality: ${D.archetype.name}.\n\n` +
