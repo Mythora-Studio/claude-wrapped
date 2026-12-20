@@ -1,0 +1,105 @@
+# Claude Wrapped
+
+**Your year with Claude, as a Spotify-Wrapped-style story.** A Claude skill that turns your own usage into a tap-through mobile story and a share card for LinkedIn. It is built on one rule: **it only ever counts.**
+
+> Open [`examples/demo.html`](examples/demo.html) on your phone (or in a narrow browser window) to see it with sample data.
+
+## What you get
+
+Fourteen full-screen slides with bold colour fields, count-up numbers and one picture each:
+
+| Slide | What it shows |
+|---|---|
+| Showing up | Days active, longest streak, a calendar heatmap |
+| Sessions | Conversations and sessions, prompts, hours in flow, a month-by-month chart |
+| Words | How much Claude wrote for you, as a shelf of novels |
+| Your clock | 24-hour radial chart, peak hour, night owl or early bird |
+| Top genres | Broad themes (coding, writing, research, data…) |
+| Toolbox | Your most-used moves: terminal, edits, web search, connectors… |
+| Shipped | Lines written, files touched, commits, test runs, languages |
+| Delegation | Subagents, connectors, skills, approved plans |
+| Go-to model | Your model mix |
+| Busiest day | Your biggest day and your longest focused session |
+| Power features | How many of 12 advanced features you used |
+| Personality | Your archetype: Orchestrator, Architect, Shipper, Researcher, Wordsmith, Analyst, Night Owl, Marathoner or Explorer |
+| Share card | A 1080×1350 PNG plus a ready-to-paste post caption |
+
+Slides with no data are skipped.
+
+## Privacy by design
+
+Wrapped-style posts only work if people feel safe posting them. So:
+
+- **Everything runs on your machine.** No network calls, no telemetry, no API.
+- **Counts only.** The output file holds numbers plus labels from fixed allowlists, for example "Python" or "Web search".
+- **A privacy gate.** Before anything is written, every string in the output is checked against the allowlists. Anything unexpected aborts the run. `render.py` re-checks, so a hand-edited file can't slip through.
+- **Never in the output:** prompt text, file paths, folder or project names, git branches, conversation titles, connector names, custom skill or command names, email addresses.
+- **Topics are classified locally.** Prompts are matched against broad keyword themes in memory. Only the theme counts are kept.
+- **Claude is told not to read your transcripts.** The skill tells Claude to run the script and read only its output.
+
+Review [`collect_stats.py`](skills/claude-wrapped/scripts/collect_stats.py). It is one readable file, standard library only.
+
+## Install
+
+**Claude Code (plugin):**
+
+```bash
+/plugin marketplace add Mythora-Studio/claude-wrapped
+/plugin install claude-wrapped@claude-wrapped
+```
+
+**Claude Code (plain skill):**
+
+```bash
+git clone https://github.com/Mythora-Studio/claude-wrapped
+cp -r claude-wrapped/skills/claude-wrapped ~/.claude/skills/
+```
+
+**Claude.ai / Claude desktop:** zip the `skills/claude-wrapped` folder and upload it under Settings → Capabilities → Skills.
+
+## Use
+
+Ask Claude:
+
+> Make my Claude Wrapped for 2026
+
+Claude runs the collector, shows you the headline numbers to approve, renders the story and publishes or opens it.
+
+### Get your whole year
+
+- **Claude Code** keeps transcripts for **30 days** by default. To keep next year's full history, add `"cleanupPeriodDays": 400` to `~/.claude/settings.json`.
+- **Claude.ai chats:** go to Settings → Privacy → **Export data**. The export covers your whole account across devices: chats from web, desktop and mobile, Claude Code sessions in the cloud, and the time Reflect tracked. You get a `manifest-….json` with several download links. Open `conversations`, `claude_code_cloud` and `reflections` in the browser where you're signed in to claude.ai. Then point Claude at your Downloads folder, or run the collector yourself:
+
+```bash
+python3 skills/claude-wrapped/scripts/collect_stats.py --year 2026 --export ~/Downloads
+python3 skills/claude-wrapped/scripts/render.py --repo-url https://github.com/Mythora-Studio/claude-wrapped
+```
+
+Claude Code sessions that ran **locally on another computer** aren't in the export. Copy that machine's `~/.claude/projects` folder to, say, `~/other-mac/projects`, then add `--claude-dir ~/.claude --claude-dir ~/other-mac`. It also keeps only 30 days by default.
+
+Want to see it without your data? Pass `--demo` to the collector.
+
+## How it was designed
+
+The structure follows what makes the best yearly recaps spread:
+
+- **Story format, one fact per screen.** Spotify Wrapped's tap-through cards with progress bars, and Lovable's yearly recap for builders.
+- **A personality reveal near the end.** Spotify's listening personalities showed that a defensible, flattering label is what people share. Each archetype here comes from a transparent scoring rule, and its "evidence" pills show why you got it.
+- **A share card sized for the feed** (4:5), separate from the story.
+- **No fake percentiles.** Without everyone's data, "top 1%" claims would be made up. Comparisons are to your own year only.
+
+## Repository layout
+
+```
+.claude-plugin/          plugin and marketplace manifests
+skills/claude-wrapped/
+  SKILL.md               instructions Claude follows
+  scripts/collect_stats.py
+  scripts/render.py
+  assets/template.html   the mobile story (vanilla JS, no build)
+examples/demo.html       rendered with sample data
+```
+
+## License
+
+MIT. Unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic.

@@ -1,0 +1,8 @@
+{
+  "name": "claude-wrapped",
+  "version": "1.0.0",
+  "description": "Your year with Claude as a Spotify-Wrapped-style mobile story and share card, built only from privacy-safe counts.",
+  "author": { "name": "Mythora" },
+  "license": "MIT",
+  "keywords": ["wrapped", "year-in-review", "stats", "linkedin"]
+}

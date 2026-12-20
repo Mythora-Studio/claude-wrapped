@@ -1,0 +1,11 @@
+{
+  "name": "claude-wrapped",
+  "owner": { "name": "Mythora" },
+  "plugins": [
+    {
+      "name": "claude-wrapped",
+      "source": "./",
+      "description": "Your year with Claude as a Spotify-Wrapped-style mobile story and share card, built only from privacy-safe counts."
+    }
+  ]
+}

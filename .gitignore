@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+claude-wrapped-stats.json
+claude-wrapped-*.html
+!examples/*.html
+.DS_Store
+private/
