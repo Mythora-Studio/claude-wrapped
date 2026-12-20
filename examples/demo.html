@@ -416,7 +416,7 @@ function traits() {
   if (D.web_lookups) t.push(`${fmt(D.web_lookups)} web lookups`);
   t.push(`${fmt(D.longest_streak)}-day streak`);
   const tp = top(D.topics, 1)[0]; if (tp) t.push(`Top genre: ${tp[0]}`);
-  const pk = D.hours.indexOf(Math.max(...D.hours)); t.push(`Peak: ${hourLabel(pk)}`);
+  t.push(`Peak: ${hourLabel(D.peak_hour)}`);   // the hour bars are rounded; the peak comes from the raw counts
   return t.slice(0, 6);
 }
 
