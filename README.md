@@ -30,12 +30,24 @@ Slides with no data are skipped.
 
 Wrapped-style posts only work if people feel safe posting them. So:
 
-- **Everything runs on your machine.** No network calls, no telemetry, no API.
+- **Everything runs on your machine.** The scripts import only Python's standard library and none of its networking modules, and the page makes no network requests: fonts are embedded, and the only web address in it is the "Make yours" link to this repo. CI checks both on every change.
 - **Counts only.** The output file holds numbers plus labels from fixed allowlists, for example "Python" or "Web search".
-- **A privacy gate.** Before anything is written, every string in the output is checked against the allowlists. Anything unexpected aborts the run. `render.py` re-checks, so a hand-edited file can't slip through.
+- **A privacy gate.** Before anything is written, every key and every string in the output is checked. Keys must be in a fixed schema, or, in label fields such as tools or topics, in that field's allowlist. String values must be in the combined label allowlist or match the strict date or model-name pattern. Anything unexpected aborts the run. `render.py` re-checks, so a hand-edited file can't slip through.
+- **The page embeds only what it shows.** `render.py` drops every field the slides don't use, and turns the calendar into heatmap levels 1–4 and the clock into 0–100 bars.
 - **Never in the output:** prompt text, file paths, folder or project names, git branches, conversation titles, connector names, custom skill or command names, email addresses.
 - **Topics are classified locally.** Prompts are matched against broad keyword themes in memory. Only the theme counts are kept.
-- **Claude is told not to read your transcripts.** The skill tells Claude to run the script and read only its output.
+- **Claude is told not to read your transcripts.** That is an instruction in the skill, not a technical lock. What is technically guaranteed is that the scripts' output holds only counts and allowlisted labels.
+
+### What a shared page shows
+
+The story is made to be shared, so know what's on it. Anyone who opens your page can see:
+
+- **exactly which days you were active** and roughly how busy each one was (the calendar heatmap, four levels);
+- **your peak hour** and how your activity spreads over the day;
+- **the date of your busiest day**, and its prompt count;
+- **totals**: prompts, sessions, words, lines, tools, topics, models, features and so on.
+
+The **share image** (the PNG from the last slide) shows only your archetype and totals: days active, prompts, words, lines or sessions, subagents or streak, power features. No dates, no hours. **If you don't want to share dates, post the PNG instead of the page.**
 
 Review [`collect_stats.py`](skills/claude-wrapped/scripts/collect_stats.py). It is one readable file, standard library only.
 
@@ -72,8 +84,16 @@ Claude runs the collector, shows you the headline numbers to approve, renders th
 
 ```bash
 python3 skills/claude-wrapped/scripts/collect_stats.py --year 2026 --export ~/Downloads
-python3 skills/claude-wrapped/scripts/render.py --repo-url https://github.com/Mythora-Studio/claude-wrapped
 ```
+
+```bash
+python3 skills/claude-wrapped/scripts/render.py
+```
+
+Both write to `~/claude-wrapped/` (created if needed). If the export holds several accounts, the collector stops and asks you to point it at one export; `--allow-multiple-accounts` reads them all.
+
+- **In Claude.ai**, upload the export **zip files unopened**, not the JSON files inside them.
+- **When you're done, delete the export files from Downloads** (the zips and any unzipped folders). They hold your full chat history.
 
 Claude Code sessions that ran **locally on another computer** aren't in the export. Copy that machine's `~/.claude/projects` folder to, say, `~/other-mac/projects`, then add `--claude-dir ~/.claude --claude-dir ~/other-mac`. It also keeps only 30 days by default.
 
@@ -88,6 +108,32 @@ The structure follows what makes the best yearly recaps spread:
 - **A share card sized for the feed** (4:5), separate from the story.
 - **No fake percentiles.** Without everyone's data, "top 1%" claims would be made up. Comparisons are to your own year only.
 
+## Pinning a version
+
+To install a version you've reviewed instead of whatever is newest, add the marketplace at a release tag:
+
+```bash
+/plugin marketplace add Mythora-Studio/claude-wrapped#v1.0.1
+```
+
+Or pin it to an exact commit, using the full 40-character commit SHA:
+
+```bash
+/plugin marketplace add Mythora-Studio/claude-wrapped#<commit-sha>
+```
+
+A commit pin is stricter than a tag: a tag can be moved to a different commit later, a commit SHA can't.
+
+Each [release](https://github.com/Mythora-Studio/claude-wrapped/releases) lists the SHA-256 of `collect_stats.py` and `render.py`, so you can check the files you run (`shasum -a 256 <file>`).
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+The tests use only made-up data in `tests/fixtures/` and run on Python 3.8 and 3.12 in CI. Security issues: see [SECURITY.md](SECURITY.md).
+
 ## Repository layout
 
 ```
@@ -97,9 +143,11 @@ skills/claude-wrapped/
   scripts/collect_stats.py
   scripts/render.py
   assets/template.html   the mobile story (vanilla JS, no build)
+  assets/fonts/          the embedded fonts and their licence (SIL OFL 1.1)
+tests/                   unittest suite with synthetic fixtures
 examples/demo.html       rendered with sample data
 ```
 
 ## License
 
-MIT. Unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic.
+MIT. The embedded fonts (Sofia Sans Condensed, Instrument Sans) are under the SIL Open Font License 1.1. Unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic.

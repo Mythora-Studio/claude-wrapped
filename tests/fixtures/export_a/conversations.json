@@ -1,0 +1,140 @@
+[
+ {
+  "uuid": "c1",
+  "name": "ACME payroll migration for kunde_mueller",
+  "summary": "ACME payroll migration for kunde_mueller",
+  "created_at": "2026-03-02T09:00:00Z",
+  "updated_at": "2026-03-02T09:05:00Z",
+  "account": {
+   "uuid": "11111111-1111-4111-8111-111111111111"
+  },
+  "chat_messages": [
+   {
+    "uuid": "m-2026-03-02T09:00:00.123456789Z",
+    "sender": "human",
+    "text": "Please help me write a blog post draft about ACME payroll migration for kunde_mueller",
+    "content": [
+     {
+      "type": "text",
+      "text": "Please help me write a blog post draft about ACME payroll migration for kunde_mueller"
+     }
+    ],
+    "created_at": "2026-03-02T09:00:00.123456789Z",
+    "updated_at": "2026-03-02T09:00:00.123456789Z",
+    "attachments": [],
+    "files": []
+   },
+   {
+    "uuid": "m-2026-03-02T09:01:00Z",
+    "sender": "assistant",
+    "text": "Here is a draft.",
+    "content": [
+     {
+      "type": "text",
+      "text": "Here is a draft."
+     },
+     {
+      "type": "tool_use",
+      "name": "web_search",
+      "input": {
+       "query": "ACME payroll migration for kunde_mueller"
+      }
+     }
+    ],
+    "created_at": "2026-03-02T09:01:00Z",
+    "updated_at": "2026-03-02T09:01:00Z",
+    "attachments": [],
+    "files": []
+   },
+   {
+    "uuid": "m-2026-03-02T09:03:00Z",
+    "sender": "human",
+    "text": "<pasted_content id=\"p1\" name=\"notes.txt\">ACME payroll migration for kunde_mueller code bug deploy</pasted_content>thanks, rewrite it",
+    "content": [
+     {
+      "type": "text",
+      "text": "<pasted_content id=\"p1\" name=\"notes.txt\">ACME payroll migration for kunde_mueller code bug deploy</pasted_content>thanks, rewrite it"
+     }
+    ],
+    "created_at": "2026-03-02T09:03:00Z",
+    "updated_at": "2026-03-02T09:03:00Z",
+    "attachments": [],
+    "files": []
+   },
+   {
+    "sender": "human",
+    "created_at": 12345,
+    "text": null,
+    "content": "not-a-list ACME payroll migration for kunde_mueller"
+   }
+  ]
+ },
+ {
+  "uuid": "c2",
+  "name": "x",
+  "created_at": "2026-06-10T21:00:00Z",
+  "account": {
+   "uuid": "11111111-1111-4111-8111-111111111111"
+  },
+  "chat_messages": [
+   {
+    "uuid": "m-2026-06-10T21:00:00Z",
+    "sender": "human",
+    "text": "Analyze this csv data and make a chart",
+    "content": [
+     {
+      "type": "text",
+      "text": "Analyze this csv data and make a chart"
+     }
+    ],
+    "created_at": "2026-06-10T21:00:00Z",
+    "updated_at": "2026-06-10T21:00:00Z",
+    "attachments": [],
+    "files": []
+   },
+   {
+    "uuid": "m-2026-06-10T21:02:00Z",
+    "sender": "assistant",
+    "text": "Done.",
+    "content": [
+     {
+      "type": "tool_use",
+      "name": "Notion:notion-fetch",
+      "input": {
+       "id": "ACME payroll migration for kunde_mueller"
+      }
+     }
+    ],
+    "created_at": "2026-06-10T21:02:00Z",
+    "updated_at": "2026-06-10T21:02:00Z",
+    "attachments": [],
+    "files": []
+   }
+  ]
+ },
+ {
+  "uuid": "c3",
+  "name": "old",
+  "created_at": "2025-12-31T10:00:00Z",
+  "account": {
+   "uuid": "11111111-1111-4111-8111-111111111111"
+  },
+  "chat_messages": [
+   {
+    "uuid": "m-2025-12-31T10:00:00Z",
+    "sender": "human",
+    "text": "last year's chat",
+    "content": [
+     {
+      "type": "text",
+      "text": "last year's chat"
+     }
+    ],
+    "created_at": "2025-12-31T10:00:00Z",
+    "updated_at": "2025-12-31T10:00:00Z",
+    "attachments": [],
+    "files": []
+   }
+  ]
+ }
+]
