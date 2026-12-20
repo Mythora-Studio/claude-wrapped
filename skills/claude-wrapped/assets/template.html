@@ -110,7 +110,7 @@ a{color:inherit}
 </div>
 <script>
 window.WRAPPED = /*__WRAPPED_DATA__*/null;
-window.WRAPPED_REPO = /*__REPO_URL__*/"https://github.com/Mythora-Studio/claude-wrapped";
+window.WRAPPED_REPO = "__WRAPPED_REPO_URL__";
 </script>
 <script>
 {
@@ -144,10 +144,8 @@ function rankList(entries, unit='') {
 }
 
 function calendar() {
+  // D.calendar holds heatmap levels 1-4 per active date (render.py computes them).
   const y = D.year, cal = D.calendar || {};
-  const vals = Object.values(cal).sort((a,b)=>a-b);
-  const q = p => vals[Math.floor((vals.length-1)*p)] || 1;
-  const t = [q(.25), q(.5), q(.8)];
   const M = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   let cells = '';
   M.forEach((m,mi) => {
@@ -156,7 +154,7 @@ function calendar() {
     for (let d = 1; d <= 31; d++) {
       if (d > n) { cells += '<i style="visibility:hidden"></i>'; continue; }
       const v = cal[`${y}-${String(mi+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`] || 0;
-      cells += `<i class="${!v ? '' : v <= t[0] ? 'l1' : v <= t[1] ? 'l2' : v <= t[2] ? 'l3' : 'l4'}"></i>`;
+      cells += `<i class="${v ? 'l' + v : ''}"></i>`;
     }
   });
   return `<div class="cal fx" aria-hidden="true">${cells}</div>`;
@@ -180,8 +178,9 @@ function orbit() {
 }
 
 function clock() {
+  // D.hours holds 0-100 bar heights; D.peak_hour comes from the raw counts.
   const h = D.hours, max = Math.max(...h, 1), R = 120, r0 = 46;
-  const peak = h.indexOf(Math.max(...h));
+  const peak = D.peak_hour;
   let s = `<svg viewBox="-150 -150 300 300" width="100%" style="max-width:300px;margin:0 auto" aria-hidden="true"><circle r="${r0-8}" fill="var(--ink)"/>`;
   h.forEach((v,i) => {
     const a = (i/24)*Math.PI*2 - Math.PI/2, a2 = a + Math.PI*2/24*0.72;
@@ -256,7 +255,7 @@ function build() {
       ${T.cache_read ? `<p class="fx small">Plus ${compact(T.input + T.cache_read + T.cache_write)} tokens of context read along the way.</p>` : ''}`);
   }
 
-  const peak = D.hours.indexOf(Math.max(...D.hours));
+  const peak = D.peak_hour;
   const persona = D.night_share > .2 ? ['Night owl', 'After 10 pm was your prime time.'] :
                   D.early_share > .12 ? ['Early bird', 'You got the hard thinking done before breakfast.'] :
                   peak >= 9 && peak <= 17 ? ['Daytime builder', 'Claude was part of the working day.'] :
