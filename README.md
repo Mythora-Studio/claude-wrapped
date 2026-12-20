@@ -2,16 +2,16 @@
 
 **Your year with Claude, as a Spotify-Wrapped-style story.** A Claude skill that turns your own usage into a tap-through mobile story and a share card for LinkedIn. It is built on one rule: **it only ever counts.**
 
-> Open [`examples/demo.html`](examples/demo.html) on your phone (or in a narrow browser window) to see it with sample data.
+> **[▶ Try the live demo](https://mythora-studio.github.io/claude-wrapped/examples/demo.html)** with sample data. It's made for phones; on a computer, narrow the browser window.
 
 ## What you get
 
-Fourteen full-screen slides with bold colour fields, count-up numbers and one picture each:
+Up to fourteen full-screen slides (any without data are skipped) with bold colour fields, count-up numbers and one picture each:
 
 | Slide | What it shows |
 |---|---|
 | Showing up | Days active, longest streak, a calendar heatmap |
-| Sessions | Conversations and sessions, prompts, hours in flow, a month-by-month chart |
+| Sessions | Conversations and sessions, prompts, hours with Claude (tracked time from Reflect, when the export has it), a month-by-month chart |
 | Words | How much Claude wrote for you, as a shelf of novels |
 | Your clock | 24-hour radial chart, peak hour, night owl or early bird |
 | Top genres | Broad themes (coding, writing, research, data…) |
