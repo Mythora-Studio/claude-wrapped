@@ -851,9 +851,11 @@ def load_export(path):
             _export_part(name, fh.read(), ex, seen)
 
     def read_zip(fp):
+        # Any failure inside one zip (corrupt, encrypted, unsupported compression, zlib
+        # error...) counts as malformed; the other zips and files are still read.
         try:
             _read_zip(fp, ex, seen)
-        except (zipfile.BadZipFile, OSError):
+        except Exception:
             ex["malformed"] += 1
 
     try:
